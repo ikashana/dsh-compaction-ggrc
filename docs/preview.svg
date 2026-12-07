@@ -1,0 +1,102 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="300" viewBox="0 0 640 300" fill="none">
+  <defs>
+    <linearGradient id="ggrcPrevGauge" x1="56" y1="74" x2="584" y2="74" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#10B981"/>
+      <stop offset="55%" stop-color="#10B981"/>
+      <stop offset="56%" stop-color="#F59E0B"/>
+      <stop offset="78%" stop-color="#F59E0B"/>
+      <stop offset="79%" stop-color="#F97316"/>
+      <stop offset="88%" stop-color="#F97316"/>
+      <stop offset="89%" stop-color="#EF4444"/>
+      <stop offset="100%" stop-color="#EF4444"/>
+    </linearGradient>
+    <linearGradient id="ggrcPrevFold" x1="56" y1="150" x2="310" y2="246" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0EA5E9" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#6366F1" stop-opacity="0.08"/>
+    </linearGradient>
+    <linearGradient id="ggrcPrevSafe" x1="330" y1="150" x2="584" y2="246" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F59E0B" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#EF4444" stop-opacity="0.08"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Outer frame (adapts cleanly to light and dark surfaces) -->
+  <rect x="32" y="28" width="576" height="244" rx="18" stroke="#64748B" stroke-opacity="0.28" stroke-width="1.5" fill="#64748B" fill-opacity="0.05"/>
+
+  <!-- Top Section: 4-Zone Context Gauge & Sawtooth Curve -->
+  <rect x="56" y="52" width="528" height="44" rx="10" stroke="#64748B" stroke-opacity="0.24" stroke-width="1.2" fill="#64748B" fill-opacity="0.06"/>
+  <!-- Gauge track -->
+  <rect x="74" y="68" width="492" height="12" rx="6" fill="url(#ggrcPrevGauge)" fill-opacity="0.88"/>
+  <!-- Zone dividers at 55%, 78%, 88% -->
+  <line x1="344" y1="62" x2="344" y2="86" stroke="#94A3B8" stroke-width="1.5" stroke-dasharray="3 3"/>
+  <line x1="458" y1="62" x2="458" y2="86" stroke="#94A3B8" stroke-width="1.5" stroke-dasharray="3 3"/>
+  <line x1="507" y1="62" x2="507" y2="86" stroke="#94A3B8" stroke-width="1.5" stroke-dasharray="3 3"/>
+  <!-- Sawtooth reset arc back to 32% (x = 74 + 492 * 0.32 = 231) -->
+  <path d="M474 62C440 34 272 34 234 61" stroke="#0EA5E9" stroke-width="2.2" stroke-linecap="round" stroke-dasharray="5 4"/>
+  <path d="M242 54L232 62L244 64" stroke="#0EA5E9" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Active pointer dot at ~32% -->
+  <circle cx="231" cy="74" r="5" fill="#0EA5E9" stroke="#FFFFFF" stroke-width="1.8"/>
+
+  <!-- Bottom Left Card: Prefix KV Cache + Reversible Fold/Recall Loop -->
+  <rect x="56" y="118" width="254" height="134" rx="12" fill="url(#ggrcPrevFold)" stroke="#0EA5E9" stroke-opacity="0.38" stroke-width="1.3"/>
+  <!-- Immutable Prefix Block (locked KV cache) -->
+  <rect x="74" y="136" width="52" height="98" rx="7" fill="#10B981" fill-opacity="0.22" stroke="#10B981" stroke-width="1.4"/>
+  <rect x="83" y="148" width="34" height="6" rx="3" fill="#10B981" fill-opacity="0.75"/>
+  <rect x="83" y="160" width="28" height="6" rx="3" fill="#10B981" fill-opacity="0.55"/>
+  <rect x="83" y="172" width="34" height="6" rx="3" fill="#10B981" fill-opacity="0.55"/>
+  <circle cx="100" cy="212" r="9" stroke="#10B981" stroke-width="1.8"/>
+  <path d="M96.5 212L99 214.5L104 209.5" stroke="#10B981" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Middle Working Spans -> Folded Checkpoint -->
+  <rect x="142" y="136" width="66" height="22" rx="5" fill="#64748B" fill-opacity="0.22" stroke="#64748B" stroke-opacity="0.45"/>
+  <rect x="142" y="164" width="66" height="22" rx="5" fill="#64748B" fill-opacity="0.22" stroke="#64748B" stroke-opacity="0.45"/>
+  <rect x="142" y="192" width="66" height="22" rx="5" fill="#0EA5E9" fill-opacity="0.26" stroke="#0EA5E9" stroke-width="1.4"/>
+  <rect x="151" y="200" width="48" height="6" rx="3" fill="#0EA5E9"/>
+
+  <!-- Append-Only Log Archive + Bidirectional Recall Arrows -->
+  <rect x="228" y="136" width="64" height="98" rx="7" fill="#6366F1" fill-opacity="0.16" stroke="#6366F1" stroke-opacity="0.55" stroke-width="1.4"/>
+  <rect x="238" y="148" width="44" height="8" rx="3" fill="#6366F1" fill-opacity="0.55"/>
+  <rect x="238" y="162" width="44" height="8" rx="3" fill="#6366F1" fill-opacity="0.40"/>
+  <rect x="238" y="176" width="44" height="8" rx="3" fill="#6366F1" fill-opacity="0.40"/>
+  <rect x="238" y="190" width="44" height="8" rx="3" fill="#6366F1" fill-opacity="0.55"/>
+  <rect x="238" y="204" width="32" height="8" rx="3" fill="#6366F1" fill-opacity="0.35"/>
+
+  <!-- Fold arrow (right) and Recall arrow (left) -->
+  <path d="M210 156H226" stroke="#0EA5E9" stroke-width="2" stroke-linecap="round"/>
+  <path d="M222 152L226.5 156L222 160" stroke="#0EA5E9" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M226 203H210" stroke="#6366F1" stroke-width="2" stroke-linecap="round"/>
+  <path d="M214 199L209.5 203L214 207" stroke="#6366F1" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Bottom Right Card: Three-Phase Zero-Deadlock Safeguard (R1 -> R2 -> R3) -->
+  <rect x="330" y="118" width="254" height="134" rx="12" fill="url(#ggrcPrevSafe)" stroke="#F59E0B" stroke-opacity="0.42" stroke-width="1.3"/>
+
+  <!-- Phase R1: Zero-LLM Receipt Offload -->
+  <rect x="348" y="136" width="64" height="98" rx="8" fill="#10B981" fill-opacity="0.16" stroke="#10B981" stroke-width="1.4"/>
+  <rect x="358" y="149" width="44" height="7" rx="3.5" fill="#10B981"/>
+  <rect x="358" y="164" width="44" height="24" rx="4" stroke="#10B981" stroke-opacity="0.6" stroke-dasharray="3 2"/>
+  <rect x="358" y="196" width="30" height="7" rx="3.5" fill="#10B981" fill-opacity="0.7"/>
+  <circle cx="380" cy="218" r="5" fill="#10B981"/>
+
+  <!-- Arrow R1 -> R2 -->
+  <path d="M415 185H424" stroke="#F59E0B" stroke-width="2" stroke-linecap="round"/>
+  <path d="M421 181L425 185L421 189" stroke="#F59E0B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Phase R2: Smart / Fallback Chunked Summarizer -->
+  <rect x="426" y="136" width="64" height="98" rx="8" fill="#F59E0B" fill-opacity="0.16" stroke="#F59E0B" stroke-width="1.4"/>
+  <rect x="436" y="149" width="44" height="7" rx="3.5" fill="#F59E0B"/>
+  <rect x="436" y="164" width="19" height="19" rx="4" fill="#F59E0B" fill-opacity="0.5"/>
+  <rect x="461" y="164" width="19" height="19" rx="4" fill="#F59E0B" fill-opacity="0.35"/>
+  <rect x="436" y="189" width="44" height="12" rx="4" fill="#F59E0B" fill-opacity="0.65"/>
+  <circle cx="458" cy="218" r="5" fill="#F59E0B"/>
+
+  <!-- Arrow R2 -> R3 -->
+  <path d="M493 185H502" stroke="#EF4444" stroke-width="2" stroke-linecap="round"/>
+  <path d="M499 181L503 185L499 189" stroke="#EF4444" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Phase R3: Deterministic Extractive Backstop -->
+  <rect x="504" y="136" width="62" height="98" rx="8" fill="#EF4444" fill-opacity="0.14" stroke="#EF4444" stroke-width="1.4"/>
+  <rect x="514" y="149" width="42" height="7" rx="3.5" fill="#EF4444"/>
+  <path d="M535 168L547 174V186C547 194 541.5 200 535 203C528.5 200 523 194 523 186V174L535 168Z" stroke="#EF4444" stroke-width="1.8" fill="#EF4444" fill-opacity="0.18"/>
+  <path d="M530.5 185.5L533.5 188.5L540 182" stroke="#EF4444" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="535" cy="218" r="5" fill="#EF4444"/>
+</svg>

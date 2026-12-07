@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "GGRC Adaptive Context Compaction",
+    "description": "Zero-fork reversible context compaction for DeepSeek Harness. Preserves prefix KV cache via sparse tail gauges, adds model-controlled context_fold and context_recall tools, and prevents local/small-window deadlocks with a 3-phase safeguard (zero-LLM receipt offload -> smart/fallback chunked summarizer -> deterministic extractive fold). Disabling or removing the bundle restores default compaction cleanly.",
+    "detail": "docs/DETAIL.md"
+  }
+}

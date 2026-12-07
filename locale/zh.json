@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "GGRC 自适应可逆上下文压缩",
+    "description": "面向 DeepSeek Harness 的零 Fork 可逆上下文压缩插件。通过零前缀缓存破坏的四区段稀疏尾挂状态条、模型自控的 context_fold / context_recall 工具，以及三级防死锁熔断（零 LLM 回执卸荷 -> 智能/大窗分块摘要 -> 确定性抽取兜底），全面替换固定窗口压缩并彻底消除本地/小窗模型超窗死锁。停用或卸载即可无损还原默认压缩。",
+    "detail": "docs/DETAIL.zh.md"
+  }
+}

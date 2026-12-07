@@ -1,0 +1,7 @@
+# Zero-fork GGRC (Gauge-Guided Reversible Compaction) host bundle for DeepSeek Harness.
+# Replaces legacy fixed-window automatic compaction across all mounted presets while
+# remaining 100% reversible when disabled or uninstalled.
+- insert:
+    - id: compaction-ggrc
+      name: dsh-compaction-ggrc
+      config: {}

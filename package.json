@@ -1,0 +1,56 @@
+{
+  "name": "dsh-compaction-ggrc",
+  "version": "1.0.0",
+  "description": "Gauge-Guided Reversible Compaction (GGRC): prefix-KV-cache-preserving, model-controlled, zero-deadlock context compaction plugin for DeepSeek Harness.",
+  "type": "module",
+  "main": "lib/index.js",
+  "author": "ikashana",
+  "license": "MIT",
+  "homepage": "https://github.com/ikashana/dsh-compaction-ggrc#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ikashana/dsh-compaction-ggrc.git"
+  },
+  "bugs": {
+    "url": "https://github.com/ikashana/dsh-compaction-ggrc/issues"
+  },
+  "keywords": [
+    "dsh-plugin",
+    "deepseek-harness",
+    "dsh-bundle",
+    "context-compaction",
+    "context-folding",
+    "context-engineering",
+    "kv-cache",
+    "llm-agent",
+    "compaction"
+  ],
+  "engines": {
+    "dsh": ">=0.2.3-alpha.4"
+  },
+  "exports": {
+    ".": "./lib/index.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "files": [
+    "cordis.patch.yml",
+    "lib/index.js",
+    "locale/*.json",
+    "docs",
+    "icon.svg",
+    "README.md",
+    "README.zh.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test tests/ggrc.test.mjs"
+  }
+}
