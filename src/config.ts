@@ -7,10 +7,19 @@
  */
 
 import { existsSync, readFileSync } from 'node:fs'
-import type { BudgetSnapshot, GgrcConfig, ModelRoute, PressureZone } from './types'
+import type { BudgetSnapshot, ExecutionMeterConfig, GgrcConfig, ModelRoute, PressureZone } from './types'
 
 export const DEFAULT_COMPACTION_CONFIG_PATH = process.env.DSH_GGRC_CONFIG || ''
 export const DEFAULT_COMPACTION_STATUS_PATH = process.env.DSH_GGRC_STATUS || ''
+
+export const DEFAULT_EXECUTION_METER_CONFIG: ExecutionMeterConfig = {
+  enabled: true,
+  minStepsToEmit: 5,
+  emitEverySteps: 4,
+  elapsedThresholdsSec: [45, 120, 300],
+  repeatLoopThreshold: 3,
+  consecutiveFailureThreshold: 3,
+}
 
 export const DEFAULT_GGRC_CONFIG: GgrcConfig = {
   auto: true,
@@ -35,6 +44,7 @@ export const DEFAULT_GGRC_CONFIG: GgrcConfig = {
   maxOverflowRetries: 3,
   enableModelTools: true,
   modelRoutes: [],
+  executionMeter: { ...DEFAULT_EXECUTION_METER_CONFIG },
 }
 
 function clampInt(val: unknown, fallback: number, min: number, max: number): number {
@@ -73,6 +83,29 @@ function normalizeRoutes(raw: unknown): ModelRoute[] {
     out.push({ provider, model, contextWindow: cw, maxTokens })
   }
   return out
+}
+
+function normalizeExecutionMeter(raw: unknown): ExecutionMeterConfig {
+  const src = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
+  const rawThresholds = Array.isArray(src.elapsedThresholdsSec)
+    ? src.elapsedThresholdsSec
+        .filter((v): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 10)
+        .map(v => Math.round(v))
+        .sort((a, b) => a - b)
+    : DEFAULT_EXECUTION_METER_CONFIG.elapsedThresholdsSec
+  return {
+    enabled: typeof src.enabled === 'boolean' ? src.enabled : DEFAULT_EXECUTION_METER_CONFIG.enabled,
+    minStepsToEmit: clampInt(src.minStepsToEmit, DEFAULT_EXECUTION_METER_CONFIG.minStepsToEmit, 2, 20),
+    emitEverySteps: clampInt(src.emitEverySteps, DEFAULT_EXECUTION_METER_CONFIG.emitEverySteps, 2, 16),
+    elapsedThresholdsSec: rawThresholds.length > 0 ? rawThresholds : [...DEFAULT_EXECUTION_METER_CONFIG.elapsedThresholdsSec],
+    repeatLoopThreshold: clampInt(src.repeatLoopThreshold, DEFAULT_EXECUTION_METER_CONFIG.repeatLoopThreshold, 2, 8),
+    consecutiveFailureThreshold: clampInt(
+      src.consecutiveFailureThreshold,
+      DEFAULT_EXECUTION_METER_CONFIG.consecutiveFailureThreshold,
+      2,
+      8,
+    ),
+  }
 }
 
 /**
@@ -137,6 +170,7 @@ export function normalizeGgrcConfig(raw: Record<string, unknown> | null | undefi
     maxOverflowRetries: clampInt(src.maxOverflowRetries, DEFAULT_GGRC_CONFIG.maxOverflowRetries, 1, 5),
     enableModelTools: typeof src.enableModelTools === 'boolean' ? src.enableModelTools : true,
     modelRoutes: normalizeRoutes(src.modelRoutes ?? src.largeWindowRoutes),
+    executionMeter: normalizeExecutionMeter(src.executionMeter),
   }
 }
 

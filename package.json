@@ -1,6 +1,6 @@
 {
   "name": "dsh-compaction-ggrc",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Gauge-Guided Reversible Compaction (GGRC): prefix-KV-cache-preserving, model-controlled, zero-deadlock context compaction plugin for DeepSeek Harness.",
   "type": "module",
   "main": "lib/index.js",

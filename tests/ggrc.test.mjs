@@ -1,4 +1,4 @@
-﻿import assert from 'node:assert/strict'
+import assert from 'node:assert/strict'
 import test from 'node:test'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -11,7 +11,9 @@ import {
   computeBudgetSnapshot,
   createContextFoldTool,
   createContextRecallTool,
+  DEFAULT_EXECUTION_METER_CONFIG,
   DEFAULT_GGRC_CONFIG,
+  evaluateExecutionMeter,
   evaluateTailGauge,
   executeRecall,
   GgrcEngine,
@@ -687,4 +689,135 @@ test('Host plugin apply(ctx) disables legacy compaction-basic, patches compactNo
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test('9. Execution Meter v1.1: short GREEN tasks stay silent, sparse cadence + elapsed + cache telemetry fire on long turns', async () => {
+  const { session, meter } = createMockSession({
+    provider: 'demo',
+    model: 'demo-1m',
+    contextWindow: 1_000_000,
+    maxTokens: 32_000,
+  })
+  session.append('system/message', { message: { role: 'system', content: 'sys' } }, { surfaceOp: 'append' })
+  session.append('user/message', { role: 'user', content: 'short task' }, { surfaceOp: 'append' })
+
+  const cfg = normalizeGgrcConfig({
+    workingBudgetTokens: 240_000,
+    executionMeter: {
+      enabled: true,
+      minStepsToEmit: 5,
+      emitEverySteps: 4,
+      elapsedThresholdsSec: [45, 120],
+      repeatLoopThreshold: 3,
+      consecutiveFailureThreshold: 3,
+    },
+  })
+  assert.equal(cfg.executionMeter.minStepsToEmit, DEFAULT_EXECUTION_METER_CONFIG.minStepsToEmit)
+
+  const engine = new GgrcEngine({ llm: {}, tokenMeter: meter, getConfig: () => cfg })
+  const t0 = 1_700_000_000_000
+  engine.resetTurnMeter(session, t0)
+  engine.recordUsageTelemetry(session, { inputTokens: 10_000, cacheReadTokens: 8_500 })
+
+  // Steps 1..4 in GREEN zone with distinct tools and < 45s elapsed -> 100% silent (0 tokens)
+  for (let i = 1; i <= 4; i++) {
+    const msg = await engine.evaluatePostToolGauge(session, `tool_${i}`, {
+      args: { query: `q${i}` },
+      isError: false,
+      nowMs: t0 + i * 3_000,
+    })
+    assert.equal(msg, undefined, `step ${i} must stay silent`)
+  }
+
+  // Step 5 hits minStepsToEmit -> emits sparse <execution-meter> with cache=85%
+  const step5 = await engine.evaluatePostToolGauge(session, 'tool_5', {
+    args: { query: 'q5' },
+    isError: false,
+    nowMs: t0 + 18_000,
+  })
+  assert.ok(step5, 'step 5 should emit sparse execution meter')
+  assert.equal(step5.source?.kind, 'ggrc-execution-meter')
+  const txt5 = step5.content[0].text
+  assert.match(txt5, /<execution-meter>\[step=5 \| elapsed=18s \| ctx=\d+% .* \| cache=85%\]/)
+
+  // Step 6 at 22s stays silent (between step 5 and 9, before 45s milestone)
+  const step6 = await engine.evaluatePostToolGauge(session, 'tool_6', {
+    args: { query: 'q6' },
+    isError: false,
+    nowMs: t0 + 22_000,
+  })
+  assert.equal(step6, undefined)
+
+  // Step 7 crossing 45s elapsed milestone triggers elapsed-threshold meter
+  const step7 = await engine.evaluatePostToolGauge(session, 'tool_7', {
+    args: { query: 'q7' },
+    isError: false,
+    nowMs: t0 + 50_000,
+  })
+  assert.ok(step7, 'crossing 45s milestone should emit execution meter')
+  assert.match(step7.content[0].text, /elapsed=50s/)
+})
+
+test('10. Execution Meter v1.1 Anti-Loop safeguard: detects repeat signatures and consecutive failures, resets cleanly on new turn', async () => {
+  const { session, meter } = createMockSession({
+    provider: 'demo',
+    model: 'demo-1m',
+    contextWindow: 1_000_000,
+    maxTokens: 32_000,
+  })
+  session.append('system/message', { message: { role: 'system', content: 'sys' } }, { surfaceOp: 'append' })
+
+  const cfg = normalizeGgrcConfig({
+    executionMeter: {
+      enabled: true,
+      minStepsToEmit: 10,
+      emitEverySteps: 4,
+      elapsedThresholdsSec: [300],
+      repeatLoopThreshold: 3,
+      consecutiveFailureThreshold: 3,
+    },
+  })
+  const engine = new GgrcEngine({ llm: {}, tokenMeter: meter, getConfig: () => cfg })
+  const t0 = 1_700_000_000_000
+  engine.resetTurnMeter(session, t0)
+
+  // 3 identical tool calls -> triggers repeat-loop Alert immediately even below minStepsToEmit
+  assert.equal(
+    await engine.evaluatePostToolGauge(session, 'grep', { args: { pattern: 'foo', path: 'src' }, nowMs: t0 + 1_000 }),
+    undefined,
+  )
+  assert.equal(
+    await engine.evaluatePostToolGauge(session, 'grep', { args: { pattern: 'foo', path: 'src' }, nowMs: t0 + 2_000 }),
+    undefined,
+  )
+  const loopAlert = await engine.evaluatePostToolGauge(session, 'grep', {
+    args: { pattern: 'foo', path: 'src' },
+    nowMs: t0 + 3_000,
+  })
+  assert.ok(loopAlert, '3 repetitive signatures must trigger repeat-loop alert')
+  assert.match(loopAlert.content[0].text, /repetitive `grep` calls detected/)
+
+  // New turn resets counters cleanly; 3 consecutive failures on distinct commands trigger failure alert
+  engine.resetTurnMeter(session, t0 + 10_000)
+  assert.equal(
+    await engine.evaluatePostToolGauge(session, 'pwsh', { args: { command: 'cmd1' }, isError: true, nowMs: t0 + 11_000 }),
+    undefined,
+  )
+  assert.equal(
+    await engine.evaluatePostToolGauge(session, 'pwsh', { args: { command: 'cmd2' }, isError: true, nowMs: t0 + 12_000 }),
+    undefined,
+  )
+  const failAlert = await engine.evaluatePostToolGauge(session, 'pwsh', {
+    args: { command: 'cmd3' },
+    isError: true,
+    nowMs: t0 + 13_000,
+  })
+  assert.ok(failAlert, '3 consecutive failures must trigger failure convergence alert')
+  assert.match(failAlert.content[0].text, /3 consecutive failures on `pwsh`/)
+
+  // Direct unit check on evaluateExecutionMeter when disabled
+  const disabledCfg = normalizeGgrcConfig({ executionMeter: { enabled: false } })
+  const snap = await engine.resolveBudget(session)
+  const dec = evaluateExecutionMeter({ snapshot: snap, config: disabledCfg, state: engine.getState(session), nowMs: t0 + 20_000 })
+  assert.equal(dec.shouldEmit, false)
 })

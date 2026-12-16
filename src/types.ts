@@ -12,6 +12,21 @@ export interface ModelRoute {
   maxTokens?: number
 }
 
+export interface ExecutionMeterConfig {
+  /** Master switch for sparse prefix-cache-safe execution meter (step/elapsed/cache/anti-loop). */
+  enabled: boolean
+  /** Minimum tool steps in the current turn before routine meter lines begin (short tasks stay 100% silent). */
+  minStepsToEmit: number
+  /** Emit cadence (in tool steps) after `minStepsToEmit` is reached. */
+  emitEverySteps: number
+  /** Elapsed-second milestones that trigger a sparse meter line (e.g., [45, 120, 300]). */
+  elapsedThresholdsSec: number[]
+  /** Repeated identical/near-identical tool call count within a turn that triggers a convergence nudge. */
+  repeatLoopThreshold: number
+  /** Consecutive failing tool calls within a turn that triggers a convergence nudge. */
+  consecutiveFailureThreshold: number
+}
+
 export interface GgrcConfig {
   /** Master switch for automatic GGRC management (model tools stay available if enableModelTools=true). */
   auto: boolean
@@ -57,6 +72,8 @@ export interface GgrcConfig {
   enableModelTools: boolean
   /** Known routed models and their context capacities. */
   modelRoutes: ModelRoute[]
+  /** Sparse prefix-cache-safe execution meter configuration (v1.1). */
+  executionMeter: ExecutionMeterConfig
 }
 
 export type PressureZone = 'green' | 'yellow' | 'orange' | 'red'
@@ -161,6 +178,16 @@ export interface SessionGgrcState {
   lastSpans: Map<string, FoldableSpan>
   /** Track recent main-model summarizer failures so we switch straight to fallback instead of re-hanging. */
   mainSummarizerFailedAt?: number
+  /** Per-turn execution meter telemetry (v1.1). */
+  turnStartedAtMs: number
+  turnToolSteps: number
+  lastMeterStep: number
+  lastElapsedThresholdIdx: number
+  recentToolSignatures: string[]
+  consecutiveFailures: number
+  lastLoopAlertStep: number
+  sessionInputTokens: number
+  sessionCachedTokens: number
 }
 
 export interface ContentBlockLike {

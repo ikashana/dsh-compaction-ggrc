@@ -18,7 +18,7 @@ import type {
 } from './types'
 import { computeBudgetSnapshot, findRouteMeta } from './config'
 import { commitSyncFold } from './fold'
-import { evaluateTailGauge } from './gauge'
+import { evaluateExecutionMeter, evaluateTailGauge } from './gauge'
 import { offloadStaleToolReceipts } from './receipt'
 import { buildTopFoldableSpans } from './spans'
 import { selectOldestCompactableRange, summarizeSpanSafely } from './summarizer'
@@ -76,10 +76,57 @@ export class GgrcEngine {
         extractiveFallbackCount: 0,
         totalTokensReclaimed: 0,
         lastSpans: new Map(),
+        turnStartedAtMs: 0,
+        turnToolSteps: 0,
+        lastMeterStep: 0,
+        lastElapsedThresholdIdx: 0,
+        recentToolSignatures: [],
+        consecutiveFailures: 0,
+        lastLoopAlertStep: 0,
+        sessionInputTokens: 0,
+        sessionCachedTokens: 0,
       }
       this.sessionStates.set(session, st)
     }
     return st
+  }
+
+  /**
+   * Reset per-turn execution meter counters when a new user turn begins or agent finishes idle.
+   */
+  resetTurnMeter(session: SessionLike, nowMs = Date.now()): void {
+    const st = this.getState(session)
+    st.turnStartedAtMs = nowMs
+    st.turnToolSteps = 0
+    st.lastMeterStep = 0
+    st.lastElapsedThresholdIdx = 0
+    st.recentToolSignatures = []
+    st.consecutiveFailures = 0
+    st.lastLoopAlertStep = 0
+  }
+
+  /**
+   * Record provider-reported input / cached token usage from completed assistant messages.
+   */
+  recordUsageTelemetry(session: SessionLike, usage: any): void {
+    if (!usage || typeof usage !== 'object') return
+    const st = this.getState(session)
+    const input =
+      typeof usage.inputTokens === 'number' ? usage.inputTokens
+        : typeof usage.promptTokens === 'number' ? usage.promptTokens
+        : typeof usage.input === 'number' ? usage.input
+        : 0
+    const cached =
+      typeof usage.cacheReadTokens === 'number' ? usage.cacheReadTokens
+        : typeof usage.cachedInputTokens === 'number' ? usage.cachedInputTokens
+        : typeof usage.cacheRead === 'number' ? usage.cacheRead
+        : 0
+    if (input > 0 && Number.isFinite(input)) {
+      st.sessionInputTokens += Math.round(input)
+      if (cached > 0 && Number.isFinite(cached)) {
+        st.sessionCachedTokens += Math.min(Math.round(input), Math.round(cached))
+      }
+    }
   }
 
   /**
@@ -155,24 +202,70 @@ export class GgrcEngine {
     })
   }
 
+  private buildToolSignature(toolName: string, args?: unknown): string {
+    if (!args || typeof args !== 'object') return toolName
+    const rec = args as Record<string, unknown>
+    const keyPart =
+      typeof rec.command === 'string' ? rec.command.trim().slice(0, 80)
+        : typeof rec.file_path === 'string' ? `${rec.file_path}:${rec.offset ?? 0}`
+        : typeof rec.pattern === 'string' ? `${rec.pattern}@${rec.path ?? ''}`.slice(0, 80)
+        : typeof rec.url === 'string' ? rec.url.slice(0, 80)
+        : typeof rec.query === 'string' ? rec.query.slice(0, 80)
+        : ''
+    return keyPart ? `${toolName}:${keyPart}` : toolName
+  }
+
   /**
-   * Sparse, prefix-cache-safe tail gauge evaluation after a tool completes (`tools/post-execute`).
-   * Emits NOTHING in GREEN zone or during cooldown or between bucket crossings!
+   * Sparse, prefix-cache-safe tail gauge + execution meter evaluation after a tool completes (`tools/post-execute`).
+   * Emits NOTHING for short GREEN tasks (< minStepsToEmit) or during cooldown or between bucket crossings!
    */
-  async evaluatePostToolGauge(session: SessionLike, toolName: string): Promise<Record<string, unknown> | undefined> {
+  async evaluatePostToolGauge(
+    session: SessionLike,
+    toolName: string,
+    meta?: { args?: unknown; isError?: boolean; nowMs?: number },
+  ): Promise<Record<string, unknown> | undefined> {
     const config = this.deps.getConfig()
-    if (!config.auto || config.mode !== 'ggrc' || !config.enableModelTools) return undefined
-    // Never emit a gauge immediately after the model already called context_fold or context_recall
-    if (toolName === 'context_fold' || toolName === 'context_recall') return undefined
+    if (!config.auto || config.mode !== 'ggrc') return undefined
 
     const state = this.getState(session)
+    const nowMs = meta?.nowMs ?? Date.now()
+    if (state.turnStartedAtMs === 0) state.turnStartedAtMs = nowMs
     state.stepCounter += 1
+    state.turnToolSteps += 1
+
+    const sig = this.buildToolSignature(toolName, meta?.args)
+    state.recentToolSignatures.push(sig)
+    if (state.recentToolSignatures.length > 8) {
+      state.recentToolSignatures.shift()
+    }
+    if (meta?.isError) state.consecutiveFailures += 1
+    else state.consecutiveFailures = 0
+
+    // Never emit a gauge immediately after the model already called context_fold or context_recall
+    if (toolName === 'context_fold' || toolName === 'context_recall') return undefined
 
     const snapshot = await this.resolveBudget(session)
     if (snapshot.zone === 'green') {
       state.lastGaugeZone = 'green'
       state.lastGaugeBucket = 0
-      return undefined
+
+      // Evaluate sparse Execution Meter in GREEN zone (0 tokens for short tasks!)
+      const meterDecision = evaluateExecutionMeter({ snapshot, config, state, nowMs })
+      if (!meterDecision.shouldEmit || !meterDecision.text) return undefined
+
+      state.lastMeterStep = state.turnToolSteps
+      state.lastElapsedThresholdIdx = meterDecision.nextElapsedThresholdIdx
+      if (meterDecision.reason === 'repeat-loop' || meterDecision.reason === 'consecutive-failures') {
+        state.lastLoopAlertStep = state.turnToolSteps
+      }
+      return createFrozenUserMessage({
+        text: meterDecision.text,
+        source: {
+          kind: 'ggrc-execution-meter',
+          form: 'notice',
+          summary: meterDecision.summaryLabel ?? 'Execution meter',
+        },
+      })
     }
 
     const measurement = this.deps.tokenMeter.measure(session)
@@ -191,20 +284,39 @@ export class GgrcEngine {
       surfaceReplaceGeneration: session.surface.replaceGeneration,
       topSpans,
     })
-    if (!decision.shouldEmit || !decision.text) return undefined
+    if (decision.shouldEmit && decision.text) {
+      state.lastSpans.clear()
+      for (const sp of topSpans) state.lastSpans.set(sp.spanId, sp)
+      state.lastGaugeBucket = decision.bucketPct
+      state.lastGaugeGeneration = session.surface.replaceGeneration
+      state.lastGaugeZone = snapshot.zone
+      state.lastMeterStep = state.turnToolSteps
 
-    state.lastSpans.clear()
-    for (const sp of topSpans) state.lastSpans.set(sp.spanId, sp)
-    state.lastGaugeBucket = decision.bucketPct
-    state.lastGaugeGeneration = session.surface.replaceGeneration
-    state.lastGaugeZone = snapshot.zone
+      return createFrozenUserMessage({
+        text: decision.text,
+        source: {
+          kind: 'ggrc-context-gauge',
+          form: 'notice',
+          summary: decision.summaryLabel ?? 'Context gauge',
+        },
+      })
+    }
 
+    // In YELLOW/ORANGE between gauge buckets, still allow anti-loop / sparse execution meter
+    const meterDecision = evaluateExecutionMeter({ snapshot, config, state, nowMs })
+    if (!meterDecision.shouldEmit || !meterDecision.text) return undefined
+
+    state.lastMeterStep = state.turnToolSteps
+    state.lastElapsedThresholdIdx = meterDecision.nextElapsedThresholdIdx
+    if (meterDecision.reason === 'repeat-loop' || meterDecision.reason === 'consecutive-failures') {
+      state.lastLoopAlertStep = state.turnToolSteps
+    }
     return createFrozenUserMessage({
-      text: decision.text,
+      text: meterDecision.text,
       source: {
-        kind: 'ggrc-context-gauge',
+        kind: 'ggrc-execution-meter',
         form: 'notice',
-        summary: decision.summaryLabel ?? 'Context gauge',
+        summary: meterDecision.summaryLabel ?? 'Execution meter',
       },
     })
   }

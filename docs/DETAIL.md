@@ -7,6 +7,7 @@
 - **Prefix KV Cache Safe**: Emits nothing and mutates nothing below `55%` budget (`GREEN`). In `YELLOW`/`ORANGE`, appends a compact `<context-gauge>` only on quantized bucket crossings at the conversation tail—never altering the system prompt or earlier prefix.
 - **Model-Controlled & Losslessly Reversible**: Registers `context_fold` (batch surgical folding with automatic tool-call/tool-result pairing) and `context_recall` (bounded keyword/regex/paginated verbatim retrieval from DSH's append-only session log).
 - **Zero-Deadlock 3-Phase Safeguard**: Protects 8K–2M context windows equally (including local 32K–256K models) through **R1** zero-LLM tool receipt offload → **R2** smart/fallback bounded chunked summarizer with hard timeout → **R3** millisecond deterministic extractive backstop.
+- **Sparse Execution Meter & Anti-Loop Guardrails (v1.1)**: Stays 0-token silent on short tasks (`<5` steps) while tracking step cadence, elapsed milestones, prefix KV cache hit rate, repetitive tool loops, and consecutive tool failures on long turns.
 
 ## Research Lineage
 

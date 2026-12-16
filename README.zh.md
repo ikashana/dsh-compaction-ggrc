@@ -100,7 +100,13 @@ GGRC 的设计融合了五项已发表的 LLM Agent 上下文管理研究成果�
 
 ### 核心不变式单元测试
 
-执行 `npm test` 运行 8 项确定性不变式与边界压测，覆盖 32K / 256K（含 `maxTokens: 0`）/ 1M 多窗口动态预算、四区段状态条静默与冷却、工具配对边界对齐与系统头保护、R1 影子记账幂等性、批量 `context_fold` + `context_recall` 闭环、262K 溢出死锁脱困（R2 备用模型 + R3 离线抽取）、中途切模型预压以及插件干净卸载（**8 / 8 全部通过**）。
+执行 `npm test` 运行 10 项确定性不变式与边界压测，覆盖 32K / 256K（含 `maxTokens: 0`）/ 1M 多窗口动态预算、四区段状态条静默与冷却、工具配对边界对齐与系统头保护、R1 影子记账幂等性、批量 `context_fold` + `context_recall` 闭环、262K 溢出死锁脱困（R2 备用模型 + R3 离线抽取）、中途切模型预压、插件干净卸载，以及 v1.1 稀疏 `<execution-meter>` 遥测与反死循环护栏（**10 / 10 全部通过**）。
+
+### v1.1.0 新增特性
+
+- **稀疏零缓存破坏执行遥测（`<execution-meter>`）**：短任务（`< minStepsToEmit`，默认 `5` 步）在绿区保持 100% 静默（0 token）；长程多工具任务仅按步数节拍（`emitEverySteps`，默认每 `4` 步）或耗时里程碑（`45s / 120s / 300s`）在尾部追加单行状态，汇报步数、耗时、上下文水位与会话实时前缀 KV 缓存命中率（`cache=XX%`）。
+- **反死循环与连续报错收敛护栏**：即时识别滚动窗口内的重复工具调用签名（`repeatLoopThreshold`，默认 `3` 次）或连续工具报错（`consecutiveFailureThreshold`，默认 `3` 次），触发收敛提示促使模型换路或及时收口。
+- **增强 `<context-gauge>` 头信息**：黄/橙/红区状态条同步附带当前轮次步数与耗时。
 
 ---
 
@@ -174,6 +180,12 @@ GGRC 的设计融合了五项已发表的 LLM Agent 上下文管理研究成果�
 | `fallbackSummarizerProvider` / `Model` | `""` | 可选的 R2 大窗快速备用摘要模型，专供本地/小窗/溢出场景兜底。 |
 | `summarizerTimeoutMs` | `90000` | 单次摘要硬超时（毫秒），超时自动切备用或降级 R3 确定性抽取折叠。 |
 | `configPath` | `""` | 可选外部 JSON 配置文件路径，支持文件监听热生效。 |
+| `executionMeter.enabled` | `true` | 开启 v1.1 稀疏 `<execution-meter>` 步数/耗时/缓存遥测与反死循环护栏。 |
+| `executionMeter.minStepsToEmit` | `5` | 常规执行遥测的最小工具步数门槛（短任务 100% 静默）。 |
+| `executionMeter.emitEverySteps` | `4` | 常规 `<execution-meter>` 的步数发送间隔。 |
+| `executionMeter.elapsedThresholdsSec` | `[45, 120, 300]` | 触发稀疏耗时检查点的秒级里程碑列表。 |
+| `executionMeter.repeatLoopThreshold` | `3` | 滚动窗口内重复工具签名触发反死循环告警的次数阈值。 |
+| `executionMeter.consecutiveFailureThreshold` | `3` | 连续工具报错触发换路/收敛告警的次数阈值。 |
 
 ---
 

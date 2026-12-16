@@ -247,12 +247,21 @@ export function apply(ctx: any, pluginConfig: PluginConfig = {}): void {
   // Register tools immediately
   syncTools()
 
-  // 1. Sparse, prefix-cache-safe tail gauge after tool execution
-  ctx.on('tools/post-execute', async (exec: any, _result: any, next: () => Promise<any>) => {
+  // 1. Sparse, prefix-cache-safe tail gauge & execution meter after tool execution
+  ctx.on('tools/post-execute', async (exec: any, result: any, next: () => Promise<any>) => {
     const downstream = await next()
     if (disposed || !exec?.agent?.session || exec?.parent !== undefined) return downstream
     try {
-      const gaugeMsg = await engine.evaluatePostToolGauge(exec.agent.session, String(exec.name ?? ''))
+      const isError = Boolean(
+        result?.isError === true
+        || result?.ok === false
+        || result?.error != null
+        || (typeof result?.exitCode === 'number' && result.exitCode !== 0),
+      )
+      const gaugeMsg = await engine.evaluatePostToolGauge(exec.agent.session, String(exec.name ?? ''), {
+        args: exec.arguments,
+        isError,
+      })
       if (!gaugeMsg) return downstream
       const existing = Array.isArray(downstream?.additionalContexts) ? downstream.additionalContexts : []
       return {
@@ -287,15 +296,23 @@ export function apply(ctx: any, pluginConfig: PluginConfig = {}): void {
     })
   })
 
-  // 4. Reset per-turn overflow retry budget on idle or successful assistant response
+  // 4. Reset per-turn overflow retry budget & execution meter on turn boundaries, and record cache telemetry
+  ctx.on('agent/inbox/claimed', ({ agent }: any) => {
+    if (!disposed && agent?.session) {
+      engine.resetTurnMeter(agent.session)
+    }
+  })
   ctx.on('agent/status', ({ agent, status }: any) => {
     if (status === 'idle' && agent?.session) {
       engine.getState(agent.session).overflowRetries = 0
+      engine.resetTurnMeter(agent.session, 0)
     }
   })
   ctx.on('session/event', (session: any, event: any) => {
     if (event?.type === 'assistant/message' && session) {
       engine.getState(session).overflowRetries = 0
+      const usage = event?.data?.usage ?? event?.data?.metadata?.usage
+      if (usage) engine.recordUsageTelemetry(session, usage)
     }
   })
 

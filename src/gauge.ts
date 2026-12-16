@@ -33,6 +33,129 @@ function renderProgressBar(ratio: number, width = 10): string {
   return '█'.repeat(filled) + '░'.repeat(Math.max(0, width - filled))
 }
 
+function formatElapsed(sec: number): string {
+  const s = Math.max(0, Math.round(sec))
+  if (s < 60) return `${s}s`
+  const m = Math.floor(s / 60)
+  const rem = s % 60
+  return rem > 0 ? `${m}m${rem}s` : `${m}m`
+}
+
+export interface ExecutionMeterDecision {
+  readonly shouldEmit: boolean
+  readonly text?: string
+  readonly summaryLabel?: string
+  readonly reason?: 'step-cadence' | 'elapsed-threshold' | 'repeat-loop' | 'consecutive-failures'
+  readonly nextElapsedThresholdIdx: number
+}
+
+/**
+ * Evaluate sparse, prefix-KV-cache-safe Execution Meter (`<execution-meter>`).
+ *
+ * Design invariants (v1.1):
+ *  - Short tasks (< minStepsToEmit, default 5) stay 100% silent in GREEN zone (0 tokens).
+ *  - Routine meter emits only every `emitEverySteps` (e.g. step 5, 9, 13...) or when
+ *    crossing elapsed-time milestones (45s / 120s / 300s) as an append-only tail line.
+ *  - Anti-loop safeguard fires immediately if the model repeats the same tool signature
+ *    `repeatLoopThreshold` times or hits `consecutiveFailureThreshold` consecutive errors.
+ */
+export function evaluateExecutionMeter(params: {
+  snapshot: BudgetSnapshot
+  config: GgrcConfig
+  state: SessionGgrcState
+  nowMs?: number
+}): ExecutionMeterDecision {
+  const { snapshot, config, state } = params
+  const mCfg = config.executionMeter
+  const currentIdx = state.lastElapsedThresholdIdx
+
+  if (!mCfg?.enabled) {
+    return { shouldEmit: false, nextElapsedThresholdIdx: currentIdx }
+  }
+
+  const now = params.nowMs ?? Date.now()
+  const elapsedSec = state.turnStartedAtMs > 0 ? Math.max(0, (now - state.turnStartedAtMs) / 1000) : 0
+
+  // Check repeat-loop signature density AND same-tool spin in recent rolling window
+  let maxRepeat = 0
+  let latestToolName = 'tool'
+  let sameToolTailStreak = 0
+  if (state.recentToolSignatures.length > 0) {
+    const latest = state.recentToolSignatures[state.recentToolSignatures.length - 1]
+    if (latest) {
+      latestToolName = latest.split(':')[0] || 'tool'
+      let exactCount = 0
+      for (const sig of state.recentToolSignatures) {
+        if (sig === latest) exactCount += 1
+      }
+      maxRepeat = exactCount
+      for (let i = state.recentToolSignatures.length - 1; i >= 0; i -= 1) {
+        const t = state.recentToolSignatures[i]?.split(':')[0] || ''
+        if (t === latestToolName) sameToolTailStreak += 1
+        else break
+      }
+    }
+  }
+
+  const repeatAlert =
+    (maxRepeat >= mCfg.repeatLoopThreshold ||
+      (sameToolTailStreak >= mCfg.repeatLoopThreshold + 1 && state.consecutiveFailures >= 1)) &&
+    state.turnToolSteps - state.lastLoopAlertStep >= 2
+  const failureAlert =
+    state.consecutiveFailures >= mCfg.consecutiveFailureThreshold && state.turnToolSteps - state.lastLoopAlertStep >= 2
+
+  // Compute elapsed milestone crossing
+  let nextIdx = currentIdx
+  const thresholds = mCfg.elapsedThresholdsSec ?? []
+  while (nextIdx < thresholds.length && elapsedSec >= thresholds[nextIdx]) {
+    nextIdx += 1
+  }
+  const crossedElapsed = nextIdx > currentIdx && state.turnToolSteps >= 2
+
+  // Compute sparse step cadence
+  const hitStepCadence =
+    state.turnToolSteps >= mCfg.minStepsToEmit &&
+    (state.lastMeterStep === 0 || state.turnToolSteps - state.lastMeterStep >= mCfg.emitEverySteps)
+
+  let reason: ExecutionMeterDecision['reason']
+  if (failureAlert) reason = 'consecutive-failures'
+  else if (repeatAlert) reason = 'repeat-loop'
+  else if (crossedElapsed) reason = 'elapsed-threshold'
+  else if (hitStepCadence) reason = 'step-cadence'
+  else return { shouldEmit: false, nextElapsedThresholdIdx: currentIdx }
+
+  const displayRatio = Math.max(snapshot.ratio, snapshot.physicalRatio)
+  const pct = Math.min(100, Math.round(displayRatio * 100))
+  const parts: string[] = [
+    `step=${state.turnToolSteps}`,
+    `elapsed=${formatElapsed(elapsedSec)}`,
+    `ctx=${pct}% (${formatK(snapshot.currentTokens)}/${formatK(snapshot.effectiveBudget)})`,
+  ]
+  if (state.sessionInputTokens > 0) {
+    const cachePct = Math.min(100, Math.round((state.sessionCachedTokens / state.sessionInputTokens) * 100))
+    parts.push(`cache=${cachePct}%`)
+  }
+
+  let body = `<execution-meter>[${parts.join(' | ')}]`
+  if (reason === 'consecutive-failures') {
+    body += ` Alert: ${state.consecutiveFailures} consecutive failures on \`${latestToolName}\` — STOP retrying this approach. Switch to a different tool/source (e.g., inspect config/log/doc files via glob/read/grep) or synthesize verified findings and conclude.`
+  } else if (reason === 'repeat-loop') {
+    const loopCount = Math.max(maxRepeat, sameToolTailStreak)
+    body += ` Alert: ${loopCount} repetitive \`${latestToolName}\` calls detected — STOP looping. Pivot to a different evidence source or conclude now if you already verified the answer.`
+  } else {
+    body += ` Checkpoint: avoid redundant checks — if you already have verified evidence to answer the request, synthesize and conclude concisely now.`
+  }
+  body += '</execution-meter>'
+
+  return {
+    shouldEmit: true,
+    text: body,
+    summaryLabel: `Step ${state.turnToolSteps} · ${formatElapsed(elapsedSec)}`,
+    reason,
+    nextElapsedThresholdIdx: nextIdx,
+  }
+}
+
 export interface GaugeDecision {
   readonly shouldEmit: boolean
   readonly text?: string
@@ -91,9 +214,12 @@ export function evaluateTailGauge(params: {
   const bar = renderProgressBar(displayRatio, 10)
   const zoneTag = snapshot.zone.toUpperCase()
 
+  const elapsedSec = state.turnStartedAtMs > 0 ? Math.max(0, (Date.now() - state.turnStartedAtMs) / 1000) : 0
+  const meterSuffix = state.turnToolSteps > 0 ? ` | Step ${state.turnToolSteps}, ${formatElapsed(elapsedSec)}` : ''
+
   const lines: string[] = [
     '<context-gauge>',
-    `[Ctx ${bar} ${pct}% (${formatK(snapshot.currentTokens)}/${formatK(snapshot.effectiveBudget)} tok, window ${formatK(snapshot.contextWindow)}) | Zone: ${zoneTag}]`,
+    `[Ctx ${bar} ${pct}% (${formatK(snapshot.currentTokens)}/${formatK(snapshot.effectiveBudget)} tok, window ${formatK(snapshot.contextWindow)}) | Zone: ${zoneTag}${meterSuffix}]`,
   ]
 
   if (snapshot.zone === 'yellow') {

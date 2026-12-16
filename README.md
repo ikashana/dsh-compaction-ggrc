@@ -100,7 +100,13 @@ Executes 16 consecutive diagnostic tool steps (140 log lines per step) with **8 
 
 ### Unit & Invariant Verification
 
-`npm test` runs 8 deterministic invariant suites covering multi-window budget clamping (32K / 256K with `maxTokens: 0` / 1M), 4-zone gauge silence & cooldown, balanced tool-pairing snapping & system-head protection, R1 shadow-price idempotency, batch `context_fold` + `context_recall` round-trips, 262K overflow deadlock recovery (R2 fallback + R3 offline extractive), mid-session model-switch pre-compaction, and full plugin unload cleanup (**8 / 8 passing**).
+`npm test` runs 10 deterministic invariant suites covering multi-window budget clamping (32K / 256K with `maxTokens: 0` / 1M), 4-zone gauge silence & cooldown, balanced tool-pairing snapping & system-head protection, R1 shadow-price idempotency, batch `context_fold` + `context_recall` round-trips, 262K overflow deadlock recovery (R2 fallback + R3 offline extractive), mid-session model-switch pre-compaction, full plugin unload cleanup, and v1.1 sparse `<execution-meter>` telemetry + anti-loop convergence alerts (**10 / 10 passing**).
+
+### What's New in v1.1.0
+
+- **Sparse Prefix-Cache-Safe Execution Meter (`<execution-meter>`)**: Short tasks (`< minStepsToEmit`, default `5`) stay 100% silent in `GREEN` (0 tokens). Longer multi-tool turns emit an append-only tail line only on step cadence (`emitEverySteps`, default `4`) or elapsed-time milestones (`45s / 120s / 300s`), reporting live step count, elapsed time, context occupancy, and session prefix KV cache hit rate (`cache=XX%`).
+- **Anti-Loop & Consecutive-Failure Safeguard**: Immediately detects repetitive tool-call signatures (`repeatLoopThreshold`, default `3`) or consecutive tool errors (`consecutiveFailureThreshold`, default `3`) and injects a concise convergence nudge so agents pivot or conclude instead of spinning.
+- **Enriched `<context-gauge>` Header**: Displays turn step count and elapsed time alongside token budget when triggered in `YELLOW` / `ORANGE` / `RED`.
 
 ---
 
@@ -174,6 +180,12 @@ All fields are optional and come with production-tested defaults. Override them 
 | `fallbackSummarizerProvider` / `Model` | `""` | Optional large-window fast fallback summarizer for local/small/overflowed sessions. |
 | `summarizerTimeoutMs` | `90000` | Hard per-call timeout (ms) before falling back to R3 deterministic extractive fold. |
 | `configPath` | `""` | Optional external JSON config path for file-watched hot-reloading. |
+| `executionMeter.enabled` | `true` | Enable sparse `<execution-meter>` step/elapsed/cache telemetry and anti-loop alerts (v1.1). |
+| `executionMeter.minStepsToEmit` | `5` | Minimum tool steps in a turn before routine meter lines begin (short tasks stay silent). |
+| `executionMeter.emitEverySteps` | `4` | Step cadence between routine `<execution-meter>` emissions. |
+| `executionMeter.elapsedThresholdsSec` | `[45, 120, 300]` | Elapsed-second milestones that emit a sparse progress checkpoint. |
+| `executionMeter.repeatLoopThreshold` | `3` | Repetitive tool-signature count within a rolling window that triggers an anti-loop alert. |
+| `executionMeter.consecutiveFailureThreshold` | `3` | Consecutive failing tool calls that trigger a pivot/convergence alert. |
 
 ---
 
